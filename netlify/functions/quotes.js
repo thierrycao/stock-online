@@ -39,10 +39,37 @@ function json(statusCode, body) {
   };
 }
 
-async function fetchQuote(original) {
+const RANGE_CONFIG = {
+  '1d': { range: '1d', interval: '1m' },
+  '5d': { range: '5d', interval: '5m' },
+  '1mo': { range: '1mo', interval: '30m' },
+  '6mo': { range: '6mo', interval: '1d' }
+};
+
+function getRangeConfig(params = {}) {
+  const requestedRange = String(params.range || '1d').toLowerCase();
+  const base = RANGE_CONFIG[requestedRange] || RANGE_CONFIG['1d'];
+  const requestedInterval = String(params.interval || base.interval).toLowerCase();
+  return {
+    range: base.range,
+    interval: /^[0-9]+(m|h|d|wk|mo)$/.test(requestedInterval) ? requestedInterval : base.interval
+  };
+}
+
+function movingAverage(values, size) {
+  return values.map((_, index) => {
+    if (index + 1 < size) return null;
+    const window = values.slice(index + 1 - size, index + 1);
+    if (window.some(value => !Number.isFinite(value))) return null;
+    return window.reduce((sum, value) => sum + value, 0) / size;
+  });
+}
+
+async function fetchQuote(original, options = {}) {
   const yahoo = toYahooSymbol(original);
   if (!yahoo) return null;
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoo)}?interval=1m&range=1d`;
+  const { range, interval } = getRangeConfig(options);
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoo)}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
   const response = await fetch(url, {
     headers: { 'user-agent': 'Mozilla/5.0 StockOnline/1.0' }
   });
@@ -54,8 +81,24 @@ async function fetchQuote(original) {
 
   const meta = result.meta || {};
   const timestamps = result.timestamp || [];
-  const closes = result.indicators?.quote?.[0]?.close || [];
-  const points = timestamps.map((time, index) => ({ time, close: closes[index] })).filter(point => Number.isFinite(point.close));
+  const quote = result.indicators?.quote?.[0] || {};
+  const closes = quote.close || [];
+  const opens = quote.open || [];
+  const highs = quote.high || [];
+  const lows = quote.low || [];
+  const volumes = quote.volume || [];
+  const ma5 = movingAverage(closes, 5);
+  const ma20 = movingAverage(closes, 20);
+  const points = timestamps.map((time, index) => ({
+    time,
+    close: closes[index],
+    open: opens[index],
+    high: highs[index],
+    low: lows[index],
+    volume: volumes[index],
+    ma5: ma5[index],
+    ma20: ma20[index]
+  })).filter(point => Number.isFinite(point.close));
   const price = Number.isFinite(meta.regularMarketPrice) ? meta.regularMarketPrice : points.at(-1)?.close;
   const previous = Number.isFinite(meta.previousClose) ? meta.previousClose : meta.chartPreviousClose;
   const change = Number.isFinite(price) && Number.isFinite(previous) ? price - previous : null;
@@ -73,7 +116,9 @@ async function fetchQuote(original) {
     currency: meta.currency || '',
     exchange: meta.fullExchangeName || meta.exchangeName || '',
     marketTime: meta.regularMarketTime || points.at(-1)?.time || null,
-    points: points.slice(-160)
+    range,
+    interval,
+    points: points.slice(-260)
   };
 }
 
@@ -87,7 +132,8 @@ exports.handler = async (event) => {
 
   if (!symbols.length) return json(400, { error: 'Missing symbols' });
 
-  const settled = await Promise.allSettled(symbols.map(fetchQuote));
+  const options = getRangeConfig(event.queryStringParameters || {});
+  const settled = await Promise.allSettled(symbols.map(symbol => fetchQuote(symbol, options)));
   const quotes = [];
   const errors = [];
   settled.forEach((item, index) => {

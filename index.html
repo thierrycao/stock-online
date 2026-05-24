@@ -304,6 +304,8 @@
       font-size: 12px;
     }
 
+    .quote-card { cursor: pointer; }
+
     .detail-card {
       display: grid;
       grid-template-rows: auto 1fr;
@@ -333,9 +335,79 @@
 
     .detail-card p { color: var(--muted); }
 
+    .detail-top {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .range-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    .range-tab {
+      min-height: 36px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .range-tab.active {
+      color: #112015;
+      border-color: transparent;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      font-weight: 900;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .stat {
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(246, 241, 224, 0.06);
+    }
+
+    .stat span {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .stat strong {
+      display: block;
+      margin-top: 4px;
+      font-size: 14px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .legend i {
+      display: inline-block;
+      width: 18px;
+      height: 3px;
+      margin-right: 6px;
+      border-radius: 99px;
+      vertical-align: middle;
+    }
+
     .big-chart {
       width: 100%;
-      height: 280px;
+      height: 360px;
       border-radius: 24px;
       background: rgba(0, 0, 0, 0.2);
     }
@@ -402,6 +474,10 @@
       .card { min-height: 236px; border-radius: 24px; }
       .widget-wrap { height: 176px; }
       .chart-box { min-height: 440px; }
+      .detail-top { grid-template-columns: 1fr; }
+      .range-tabs { justify-content: flex-start; }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .big-chart { height: 330px; }
     }
   </style>
 </head>
@@ -428,8 +504,8 @@
     <section class="chart-panel">
       <div class="chart-head">
         <div>
-          <h2>快速图表</h2>
-          <p>点任一卡片右上角可切换主图，每 15 秒自动刷新一次。</p>
+          <h2>个股详情</h2>
+          <p>点任一卡片进入详情；支持当日、5日、1个月、6个月走势和均线。</p>
         </div>
         <select id="chartSymbol" aria-label="选择主图股票"></select>
       </div>
@@ -443,6 +519,12 @@
     if (location.protocol === 'file:') document.body.classList.add('is-file');
 
     const STORAGE_KEY = 'stock-online-watchlist-v2';
+    const RANGES = [
+      { key: '1d', label: '当日', hint: '1分钟' },
+      { key: '5d', label: '5日', hint: '5分钟' },
+      { key: '1mo', label: '1个月', hint: '30分钟' },
+      { key: '6mo', label: '6个月', hint: '日线' }
+    ];
     const DEFAULT_SYMBOLS = [
       { symbol: 'KRX:000660', name: 'SK Hynix 海力士' },
       { symbol: 'KRX:005930', name: 'Samsung Electronics 三星电子' },
@@ -466,7 +548,10 @@
 
     let watchlist = loadWatchlist();
     let quoteMap = new Map();
+    let detailQuote = null;
+    let detailLoading = false;
     let activeChartSymbol = watchlist[0]?.symbol || DEFAULT_SYMBOLS[0].symbol;
+    let activeRange = '1d';
     let lastRefresh = null;
 
     function loadWatchlist() {
@@ -503,9 +588,17 @@
       return `${currency ? currency + ' ' : ''}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits }).format(value)}`;
     }
 
-    function formatTime(seconds) {
+    function formatCompact(value) {
+      if (!Number.isFinite(value)) return '--';
+      return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 }).format(value);
+    }
+
+    function formatTime(seconds, range = activeRange) {
       if (!seconds) return '--';
-      return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(seconds * 1000));
+      const options = range === '1d'
+        ? { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
+        : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false };
+      return new Intl.DateTimeFormat('zh-CN', options).format(new Date(seconds * 1000));
     }
 
     function addSymbol(raw, name) {
@@ -527,37 +620,73 @@
       quoteMap.delete(symbol);
       saveWatchlist();
       if (activeChartSymbol === symbol) activeChartSymbol = watchlist[0]?.symbol || DEFAULT_SYMBOLS[0].symbol;
+      detailQuote = null;
       render();
+      refreshDetail();
     }
 
-    async function refreshQuotes() {
-      if (!watchlist.length) return;
-      document.body.classList.add('is-loading');
-      const symbols = watchlist.map(item => encodeURIComponent(item.symbol)).join(',');
-      const endpoints = [`/api/quotes?symbols=${symbols}`, `/.netlify/functions/quotes?symbols=${symbols}`];
-      let data = null;
+    async function fetchQuotes(symbols, range = '1d') {
+      const encoded = symbols.map(item => encodeURIComponent(item)).join(',');
+      const endpoints = [
+        `/api/quotes?symbols=${encoded}&range=${range}`,
+        `/.netlify/functions/quotes?symbols=${encoded}&range=${range}`
+      ];
       let lastError = null;
       for (const endpoint of endpoints) {
         try {
           const response = await fetch(endpoint, { cache: 'no-store' });
           if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-          data = await response.json();
-          break;
+          return await response.json();
         } catch (error) {
           lastError = error;
         }
       }
-      document.body.classList.remove('is-loading');
-      if (!data) {
-        showError(`行情接口不可用：${lastError?.message || '请求失败'}。本地请运行 node server.js，不要用 python3 -m http.server。`);
+      throw lastError || new Error('请求失败');
+    }
+
+    async function refreshQuotes() {
+      if (!watchlist.length) return;
+      document.body.classList.add('is-loading');
+      try {
+        const data = await fetchQuotes(watchlist.map(item => item.symbol), '1d');
+        (data.quotes || []).forEach(quote => quoteMap.set(quote.symbol, quote));
+        lastRefresh = new Date();
+        renderCards();
+        if (activeRange === '1d') {
+          detailQuote = quoteMap.get(activeChartSymbol) || detailQuote;
+          renderDetail();
+        }
+        if (data.errors?.length) showError(`部分代码未取到：${data.errors.map(e => e.symbol).join('、')}`);
+        else showError('');
+      } catch (error) {
+        showError(`行情接口不可用：${error?.message || '请求失败'}。本地请运行 node server.js，不要用 python3 -m http.server。`);
+      } finally {
+        document.body.classList.remove('is-loading');
+      }
+    }
+
+    async function refreshDetail() {
+      if (!activeChartSymbol) return;
+      if (activeRange === '1d' && quoteMap.has(activeChartSymbol)) {
+        detailQuote = quoteMap.get(activeChartSymbol);
+        renderDetail();
         return;
       }
-      (data.quotes || []).forEach(quote => quoteMap.set(quote.symbol, quote));
-      lastRefresh = new Date();
-      renderCards();
+      detailLoading = true;
       renderDetail();
-      if (data.errors?.length) showError(`部分代码未取到：${data.errors.map(e => e.symbol).join('、')}`);
-      else showError('');
+      try {
+        const data = await fetchQuotes([activeChartSymbol], activeRange);
+        detailQuote = data.quotes?.[0] || null;
+        if (detailQuote && activeRange === '1d') quoteMap.set(detailQuote.symbol, detailQuote);
+        renderDetail();
+        if (data.errors?.length) showError(`详情未取到：${data.errors[0].symbol}`);
+        else showError('');
+      } catch (error) {
+        showError(`详情行情不可用：${error?.message || '请求失败'}`);
+      } finally {
+        detailLoading = false;
+        renderDetail();
+      }
     }
 
     function showError(message) {
@@ -572,38 +701,116 @@
       el.style.display = message ? 'block' : 'none';
     }
 
-    function drawSparkline(canvas, points, positive) {
+    function canvasSetup(canvas) {
       const ctx = canvas.getContext('2d');
       const rect = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, rect.width, rect.height);
+      return { ctx, width: rect.width, height: rect.height };
+    }
+
+    function drawSparkline(canvas, points, positive) {
+      const { ctx, width, height } = canvasSetup(canvas);
       const values = (points || []).map(point => point.close).filter(Number.isFinite);
       if (values.length < 2) return;
       const min = Math.min(...values);
       const max = Math.max(...values);
       const span = max - min || 1;
-      const step = rect.width / (values.length - 1);
+      const step = width / (values.length - 1);
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = positive ? '#43f0a8' : '#ff6b57';
       ctx.beginPath();
       values.forEach((value, index) => {
         const x = index * step;
-        const y = rect.height - ((value - min) / span) * (rect.height - 18) - 9;
+        const y = height - ((value - min) / span) * (height - 18) - 9;
         if (index === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
-      const gradient = ctx.createLinearGradient(0, 0, 0, rect.height);
+      const gradient = ctx.createLinearGradient(0, 0, 0, height);
       gradient.addColorStop(0, positive ? 'rgba(67,240,168,.26)' : 'rgba(255,107,87,.24)');
       gradient.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.lineTo(rect.width, rect.height);
-      ctx.lineTo(0, rect.height);
+      ctx.lineTo(width, height);
+      ctx.lineTo(0, height);
       ctx.closePath();
       ctx.fillStyle = gradient;
       ctx.fill();
+    }
+
+    function drawLine(ctx, values, points, xFor, yFor, color, width = 2.5) {
+      ctx.beginPath();
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      let started = false;
+      points.forEach((point, index) => {
+        const value = values(point);
+        if (!Number.isFinite(value)) return;
+        const x = xFor(index);
+        const y = yFor(value);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+    }
+
+    function drawDetailChart(canvas, quote) {
+      const { ctx, width, height } = canvasSetup(canvas);
+      const points = (quote?.points || []).filter(point => Number.isFinite(point.close));
+      if (points.length < 2) return;
+      const pad = { top: 18, right: 54, bottom: 34, left: 10 };
+      const volumeHeight = Math.max(42, height * 0.2);
+      const chartBottom = height - pad.bottom - volumeHeight - 10;
+      const values = points.flatMap(point => [point.high, point.low, point.close, point.ma5, point.ma20]).filter(Number.isFinite);
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = max - min || 1;
+      const innerWidth = width - pad.left - pad.right;
+      const xFor = index => pad.left + index * (innerWidth / (points.length - 1));
+      const yFor = value => pad.top + (max - value) / span * (chartBottom - pad.top);
+
+      ctx.font = '12px ui-rounded, sans-serif';
+      ctx.fillStyle = 'rgba(246,241,224,.58)';
+      ctx.strokeStyle = 'rgba(246,241,224,.1)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.top + (chartBottom - pad.top) * i / 4;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(width - pad.right + 8, y);
+        ctx.stroke();
+        const value = max - span * i / 4;
+        ctx.fillText(formatNumber(value), width - pad.right + 12, y + 4);
+      }
+
+      const positive = quote.change >= 0;
+      drawLine(ctx, point => point.close, points, xFor, yFor, positive ? '#43f0a8' : '#ff6b57', 3);
+      drawLine(ctx, point => point.ma5, points, xFor, yFor, '#ffd166', 1.6);
+      drawLine(ctx, point => point.ma20, points, xFor, yFor, '#7aa7ff', 1.6);
+
+      const maxVolume = Math.max(...points.map(point => point.volume || 0), 1);
+      const volumeTop = height - pad.bottom - volumeHeight;
+      const barWidth = Math.max(1, innerWidth / points.length * 0.58);
+      points.forEach((point, index) => {
+        const barHeight = ((point.volume || 0) / maxVolume) * volumeHeight;
+        ctx.fillStyle = (point.close >= (point.open || point.close)) ? 'rgba(67,240,168,.42)' : 'rgba(255,107,87,.38)';
+        ctx.fillRect(xFor(index) - barWidth / 2, height - pad.bottom - barHeight, barWidth, barHeight);
+      });
+
+      ctx.fillStyle = 'rgba(246,241,224,.58)';
+      const labelCount = Math.min(4, points.length - 1);
+      for (let i = 0; i <= labelCount; i++) {
+        const index = Math.round((points.length - 1) * i / labelCount);
+        const x = xFor(index);
+        ctx.fillText(formatTime(points[index].time, quote.range), Math.min(x, width - 100), height - 10);
+      }
+      ctx.fillText(`量 ${formatCompact(maxVolume)}`, pad.left, volumeTop + 12);
     }
 
     function renderQuickList() {
@@ -630,6 +837,7 @@
         const positive = Number(change) >= 0;
         const card = document.createElement('article');
         card.className = `card quote-card ${positive ? 'up' : 'down'}`;
+        card.dataset.symbol = item.symbol;
         card.style.animationDelay = `${Math.min(index * 45, 260)}ms`;
         card.innerHTML = `
           <div class="card-head">
@@ -638,7 +846,7 @@
               <span>${item.symbol}${quote?.yahooSymbol ? ` · ${quote.yahooSymbol}` : ''}</span>
             </div>
             <div>
-              <button class="icon-btn" data-chart="${item.symbol}" title="设为主图">⌁</button>
+              <button class="icon-btn" data-chart="${item.symbol}" title="查看详情">⌁</button>
               <button class="icon-btn" data-remove="${item.symbol}" title="删除">×</button>
             </div>
           </div>
@@ -667,26 +875,54 @@
 
     function renderDetail() {
       const item = watchlist.find(x => x.symbol === activeChartSymbol) || watchlist[0];
-      const quote = item && quoteMap.get(item.symbol);
+      const quote = detailQuote || (item && quoteMap.get(item.symbol));
+      const points = quote?.points || [];
+      const highs = points.map(point => point.high ?? point.close).filter(Number.isFinite);
+      const lows = points.map(point => point.low ?? point.close).filter(Number.isFinite);
+      const volumes = points.map(point => point.volume || 0);
+      const latest = points.at(-1);
+      const rangeLabel = RANGES.find(range => range.key === activeRange)?.label || activeRange;
       chartEl.innerHTML = `
         <div class="detail-card ${quote?.change >= 0 ? 'up' : 'down'}">
-          <div>
-            <span class="detail-label">${item?.symbol || '--'}</span>
-            <h3>${item?.name || quote?.name || '--'}</h3>
-            <div class="detail-price">${quote ? formatNumber(quote.price, quote.currency) : '加载中...'}</div>
-            <p>${quote ? `${quote.exchange || 'Yahoo Finance'} · 最新 ${formatTime(quote.marketTime)}${lastRefresh ? ` · 刷新 ${lastRefresh.toLocaleTimeString('zh-CN', { hour12: false })}` : ''}` : '正在获取行情'}</p>
+          <div class="detail-top">
+            <div>
+              <span class="detail-label">${item?.symbol || '--'} · ${rangeLabel}</span>
+              <h3>${item?.name || quote?.name || '--'}</h3>
+              <div class="detail-price">${quote ? formatNumber(quote.price, quote.currency) : '加载中...'}</div>
+              <p>${quote ? `${quote.exchange || 'Yahoo Finance'} · 最新 ${formatTime(quote.marketTime, quote.range)}${lastRefresh ? ` · 自选刷新 ${lastRefresh.toLocaleTimeString('zh-CN', { hour12: false })}` : ''}` : detailLoading ? '正在获取详情行情' : '等待行情'}</p>
+            </div>
+            <div class="range-tabs">
+              ${RANGES.map(range => `<button class="range-tab ${range.key === activeRange ? 'active' : ''}" data-range="${range.key}" title="${range.hint}">${range.label}</button>`).join('')}
+            </div>
           </div>
+          <div class="stats-grid">
+            <div class="stat"><span>区间最高</span><strong>${formatNumber(Math.max(...highs), quote?.currency || '')}</strong></div>
+            <div class="stat"><span>区间最低</span><strong>${formatNumber(Math.min(...lows), quote?.currency || '')}</strong></div>
+            <div class="stat"><span>最新成交量</span><strong>${formatCompact(latest?.volume)}</strong></div>
+            <div class="stat"><span>数据点</span><strong>${points.length || '--'}</strong></div>
+          </div>
+          <div class="legend"><span><i style="background:${quote?.change >= 0 ? '#43f0a8' : '#ff6b57'}"></i>价格</span><span><i style="background:#ffd166"></i>MA5</span><span><i style="background:#7aa7ff"></i>MA20</span><span><i style="background:rgba(246,241,224,.34)"></i>成交量</span></div>
           <canvas class="big-chart"></canvas>
         </div>
       `;
-      if (quote) drawSparkline(chartEl.querySelector('canvas'), quote.points, quote.change >= 0);
+      if (quote) drawDetailChart(chartEl.querySelector('canvas'), quote);
     }
 
     function setActiveChart(symbol, scroll = true) {
       activeChartSymbol = symbol;
       chartSelectEl.value = symbol;
+      detailQuote = activeRange === '1d' ? quoteMap.get(symbol) || null : null;
       renderDetail();
-      if (scroll) document.querySelector('.chart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      refreshDetail();
+      if (scroll) document.querySelector('.chart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function setRange(range) {
+      if (!RANGES.some(item => item.key === range)) return;
+      activeRange = range;
+      detailQuote = range === '1d' ? quoteMap.get(activeChartSymbol) || null : null;
+      renderDetail();
+      refreshDetail();
     }
 
     function render() {
@@ -711,15 +947,24 @@
     watchlistEl.addEventListener('click', event => {
       const remove = event.target.closest('[data-remove]')?.dataset.remove;
       const chart = event.target.closest('[data-chart]')?.dataset.chart;
-      if (remove) removeSymbol(remove);
-      if (chart) setActiveChart(chart);
+      const card = event.target.closest('.quote-card')?.dataset.symbol;
+      if (remove) {
+        removeSymbol(remove);
+        return;
+      }
+      setActiveChart(chart || card);
+    });
+
+    chartEl.addEventListener('click', event => {
+      const range = event.target.closest('[data-range]')?.dataset.range;
+      if (range) setRange(range);
     });
 
     chartSelectEl.addEventListener('change', event => setActiveChart(event.target.value));
     window.addEventListener('resize', () => { renderCards(); renderDetail(); });
 
     render();
-    refreshQuotes();
+    refreshQuotes().then(refreshDetail);
     setInterval(refreshQuotes, 15000);
   </script>
 </body>

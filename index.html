@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07140f" />
+  <title>Stock Online | 手机看盘</title>
+  <link rel="preconnect" href="https://s3.tradingview.com" />
+  <link rel="preconnect" href="https://www.tradingview-widget.com" />
+  <style>
+    :root {
+      --bg: #07140f;
+      --bg-2: #0d261b;
+      --card: rgba(246, 241, 224, 0.08);
+      --card-strong: rgba(246, 241, 224, 0.14);
+      --text: #f6f1e0;
+      --muted: rgba(246, 241, 224, 0.68);
+      --line: rgba(246, 241, 224, 0.16);
+      --accent: #d7ff5f;
+      --accent-2: #43f0a8;
+      --danger: #ff6b57;
+      --warn: #ffd166;
+      --shadow: 0 22px 70px rgba(0, 0, 0, 0.42);
+      color-scheme: dark;
+      font-family: ui-rounded, "Avenir Next", "SF Pro Rounded", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 8% 6%, rgba(215, 255, 95, 0.22), transparent 26rem),
+        radial-gradient(circle at 95% 0%, rgba(67, 240, 168, 0.18), transparent 28rem),
+        linear-gradient(160deg, var(--bg), #04100b 52%, var(--bg-2));
+      color: var(--text);
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image: linear-gradient(rgba(246, 241, 224, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(246, 241, 224, 0.035) 1px, transparent 1px);
+      background-size: 36px 36px;
+      mask-image: linear-gradient(to bottom, black, transparent 76%);
+    }
+
+    .shell {
+      width: min(1120px, 100%);
+      margin: 0 auto;
+      padding: max(18px, env(safe-area-inset-top)) 14px max(26px, env(safe-area-inset-bottom));
+    }
+
+    header {
+      display: grid;
+      gap: 16px;
+      padding: 14px 4px 18px;
+      animation: rise 520ms ease-out both;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      background: rgba(7, 20, 15, 0.48);
+      backdrop-filter: blur(14px);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent-2);
+      box-shadow: 0 0 0 0 rgba(67, 240, 168, 0.8);
+      animation: pulse 1.8s infinite;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(36px, 11vw, 78px);
+      line-height: 0.9;
+      letter-spacing: -0.08em;
+      max-width: 820px;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      max-width: 760px;
+      line-height: 1.7;
+      font-size: 15px;
+    }
+
+    .local-warning {
+      display: none;
+      margin: 0 2px 14px;
+      padding: 13px 14px;
+      border: 1px solid rgba(255, 209, 102, 0.38);
+      border-radius: 22px;
+      color: var(--text);
+      background: rgba(255, 209, 102, 0.12);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .local-warning code {
+      padding: 2px 6px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.32);
+      color: var(--warn);
+    }
+
+    body.is-file .local-warning { display: block; }
+
+    .toolbar {
+      position: sticky;
+      top: 8px;
+      z-index: 10;
+      display: grid;
+      gap: 10px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 26px;
+      background: rgba(7, 20, 15, 0.78);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(22px);
+      animation: rise 620ms ease-out 80ms both;
+    }
+
+    .search-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+
+    input, select, button {
+      min-height: 46px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      font: inherit;
+      color: var(--text);
+      background: rgba(246, 241, 224, 0.08);
+      outline: none;
+    }
+
+    input { width: 100%; padding: 0 14px; }
+    select { padding: 0 12px; }
+
+    button {
+      padding: 0 15px;
+      cursor: pointer;
+      transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+    }
+
+    button:active { transform: translateY(1px) scale(0.98); }
+
+    .primary {
+      border-color: rgba(215, 255, 95, 0.36);
+      color: #112015;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      font-weight: 800;
+    }
+
+    .quick {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .quick::-webkit-scrollbar { display: none; }
+
+    .chip {
+      flex: 0 0 auto;
+      min-height: 36px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 13px;
+      background: rgba(246, 241, 224, 0.07);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 13px;
+      margin-top: 16px;
+    }
+
+    .card {
+      position: relative;
+      min-height: 252px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      background: linear-gradient(180deg, var(--card-strong), var(--card));
+      box-shadow: var(--shadow);
+      animation: rise 520ms ease-out both;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 14px 14px 6px;
+    }
+
+    .symbol-title {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .symbol-title strong {
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .symbol-title span { color: var(--muted); font-size: 12px; }
+
+    .icon-btn {
+      min-width: 38px;
+      min-height: 38px;
+      width: 38px;
+      height: 38px;
+      border-radius: 14px;
+      color: var(--muted);
+      line-height: 1;
+    }
+
+    .widget-wrap {
+      height: 190px;
+      margin: 0 8px 8px;
+      border-radius: 22px;
+      overflow: hidden;
+      background: #0f0f0f;
+    }
+
+
+    .runtime-message {
+      display: none;
+      margin: 12px 2px 0;
+      padding: 12px 14px;
+      border: 1px solid rgba(255, 209, 102, 0.38);
+      border-radius: 20px;
+      color: var(--warn);
+      background: rgba(255, 209, 102, 0.1);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .quote-body {
+      display: grid;
+      gap: 7px;
+      padding: 4px 14px 14px;
+    }
+
+    .price-line {
+      font-size: clamp(30px, 7vw, 46px);
+      line-height: 1;
+      letter-spacing: -0.05em;
+      font-weight: 900;
+    }
+
+    .change-line {
+      width: fit-content;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 14px;
+      background: rgba(246, 241, 224, 0.08);
+    }
+
+    .up .change-line { color: var(--accent-2); }
+    .down .change-line { color: var(--danger); }
+
+    .sparkline {
+      width: 100%;
+      height: 86px;
+      margin-top: 4px;
+      border-radius: 18px;
+      background: rgba(0, 0, 0, 0.18);
+    }
+
+    .meta-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .detail-card {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 14px;
+      min-height: 100%;
+      padding: 18px;
+    }
+
+    .detail-label {
+      color: var(--muted);
+      font-size: 13px;
+      letter-spacing: 0.08em;
+    }
+
+    .detail-card h3 {
+      margin: 6px 0 10px;
+      font-size: clamp(24px, 5vw, 42px);
+      letter-spacing: -0.05em;
+    }
+
+    .detail-price {
+      font-size: clamp(42px, 10vw, 92px);
+      line-height: 0.95;
+      letter-spacing: -0.07em;
+      font-weight: 950;
+    }
+
+    .detail-card p { color: var(--muted); }
+
+    .big-chart {
+      width: 100%;
+      height: 280px;
+      border-radius: 24px;
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    body.is-loading .pulse { animation-duration: .7s; }
+
+    .chart-panel {
+      margin-top: 16px;
+      border: 1px solid var(--line);
+      border-radius: 30px;
+      overflow: hidden;
+      background: rgba(7, 20, 15, 0.72);
+      box-shadow: var(--shadow);
+      animation: rise 680ms ease-out 120ms both;
+    }
+
+    .chart-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .chart-head h2 { margin: 0; font-size: 18px; }
+    .chart-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+    .chart-box { min-height: 420px; }
+
+    .notice {
+      margin: 16px 2px 0;
+      padding: 13px 14px;
+      border: 1px solid rgba(215, 255, 95, 0.24);
+      border-radius: 22px;
+      color: var(--muted);
+      background: rgba(215, 255, 95, 0.08);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .empty {
+      padding: 28px;
+      color: var(--muted);
+      text-align: center;
+      border: 1px dashed var(--line);
+      border-radius: 26px;
+    }
+
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes pulse {
+      70% { box-shadow: 0 0 0 12px rgba(67, 240, 168, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(67, 240, 168, 0); }
+    }
+
+    @media (max-width: 560px) {
+      .shell { padding-left: 10px; padding-right: 10px; }
+      .toolbar { border-radius: 22px; }
+      .grid { grid-template-columns: 1fr; }
+      .card { min-height: 236px; border-radius: 24px; }
+      .widget-wrap { height: 176px; }
+      .chart-box { min-height: 440px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="eyebrow"><span class="pulse"></span> Yahoo Finance 行情 · 手机优先</div>
+      <h1>全球股票盯盘，一屏看清。</h1>
+      <p class="lead">默认加入海力士、三星、韩国综合指数，以及港股 XL 二南方海力士 / 三星。输入任意代码添加，例如 <b>NVDA</b>、<b>HKEX:700</b>、<b>KRX:000660</b>。</p>
+    </header>
+
+    <div class="local-warning">当前是直接打开本地文件 <code>file://</code>，没有本地行情接口，所以无法取价。请在本目录运行 <code>node server.js</code>，再访问 <code>http://127.0.0.1:4173</code>；部署到 Netlify 后会使用 Netlify Function 加载行情。</div>
+
+    <section class="toolbar" aria-label="添加股票">
+      <div class="search-row">
+        <input id="symbolInput" autocomplete="off" placeholder="输入代码：000660 / 07709 / NASDAQ:AAPL" />
+        <button class="primary" id="addBtn">添加</button>
+      </div>
+      <div class="quick" id="quickList"></div>
+    </section>
+
+    <section class="grid" id="watchlist" aria-live="polite"></section>
+
+    <section class="chart-panel">
+      <div class="chart-head">
+        <div>
+          <h2>快速图表</h2>
+          <p>点任一卡片右上角可切换主图，每 15 秒自动刷新一次。</p>
+        </div>
+        <select id="chartSymbol" aria-label="选择主图股票"></select>
+      </div>
+      <div class="chart-box" id="advancedChart"></div>
+    </section>
+
+    <p class="notice">提示：本页面使用 Yahoo Finance 图表接口，经本地 Node 服务或 Netlify Function 代理，不需要 API Key。不同交易所是否实时取决于 Yahoo 与交易所授权；若交易所要求订阅，仍可能显示延迟行情。</p>
+  </main>
+
+  <script>
+    if (location.protocol === 'file:') document.body.classList.add('is-file');
+
+    const STORAGE_KEY = 'stock-online-watchlist-v2';
+    const DEFAULT_SYMBOLS = [
+      { symbol: 'KRX:000660', name: 'SK Hynix 海力士' },
+      { symbol: 'KRX:005930', name: 'Samsung Electronics 三星电子' },
+      { symbol: 'KRX:KOSPI', name: 'KOSPI 韩国综合指数' },
+      { symbol: 'HKEX:7709', name: 'XL二南方海力士 07709' },
+      { symbol: 'HKEX:7747', name: 'XL二南方三星 07747' }
+    ];
+    const QUICK_SYMBOLS = [
+      ...DEFAULT_SYMBOLS,
+      { symbol: 'NVDA', name: 'NVIDIA' },
+      { symbol: 'TSLA', name: 'Tesla' },
+      { symbol: '700.HK', name: '腾讯控股' },
+      { symbol: 'AAPL', name: 'Apple' }
+    ];
+
+    const watchlistEl = document.querySelector('#watchlist');
+    const inputEl = document.querySelector('#symbolInput');
+    const chartSelectEl = document.querySelector('#chartSymbol');
+    const chartEl = document.querySelector('#advancedChart');
+    const quickListEl = document.querySelector('#quickList');
+
+    let watchlist = loadWatchlist();
+    let quoteMap = new Map();
+    let activeChartSymbol = watchlist[0]?.symbol || DEFAULT_SYMBOLS[0].symbol;
+    let lastRefresh = null;
+
+    function loadWatchlist() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (Array.isArray(saved) && saved.length) return saved;
+      } catch (error) {}
+      return DEFAULT_SYMBOLS;
+    }
+
+    function saveWatchlist() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(watchlist));
+    }
+
+    function normalizeSymbol(raw) {
+      const value = raw.trim().toUpperCase();
+      if (!value) return '';
+      if (value === '^KS11' || value === 'KOSPI') return 'KRX:KOSPI';
+      if (value.includes(':')) return value;
+      if (/^\d{6}$/.test(value)) return `KRX:${value}`;
+      if (/^\d{4,5}$/.test(value)) return `HKEX:${value.replace(/^0+/, '')}`;
+      if (/^\d{1,5}\.HK$/.test(value)) return `HKEX:${value.replace('.HK', '').replace(/^0+/, '')}`;
+      return value.replace(/^NASDAQ:/, '').replace(/^NYSE:/, '');
+    }
+
+    function prettyName(symbol) {
+      const found = QUICK_SYMBOLS.find(item => item.symbol === symbol);
+      return found?.name || symbol;
+    }
+
+    function formatNumber(value, currency = '') {
+      if (!Number.isFinite(value)) return '--';
+      const maximumFractionDigits = value >= 1000 ? 0 : value >= 100 ? 2 : 3;
+      return `${currency ? currency + ' ' : ''}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits }).format(value)}`;
+    }
+
+    function formatTime(seconds) {
+      if (!seconds) return '--';
+      return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(seconds * 1000));
+    }
+
+    function addSymbol(raw, name) {
+      const symbol = normalizeSymbol(raw);
+      if (!symbol) return;
+      if (watchlist.some(item => item.symbol === symbol)) {
+        setActiveChart(symbol);
+        return;
+      }
+      watchlist = [{ symbol, name: name || prettyName(symbol) }, ...watchlist];
+      saveWatchlist();
+      render();
+      refreshQuotes();
+      setActiveChart(symbol, false);
+    }
+
+    function removeSymbol(symbol) {
+      watchlist = watchlist.filter(item => item.symbol !== symbol);
+      quoteMap.delete(symbol);
+      saveWatchlist();
+      if (activeChartSymbol === symbol) activeChartSymbol = watchlist[0]?.symbol || DEFAULT_SYMBOLS[0].symbol;
+      render();
+    }
+
+    async function refreshQuotes() {
+      if (!watchlist.length) return;
+      document.body.classList.add('is-loading');
+      const symbols = watchlist.map(item => encodeURIComponent(item.symbol)).join(',');
+      const endpoints = [`/api/quotes?symbols=${symbols}`, `/.netlify/functions/quotes?symbols=${symbols}`];
+      let data = null;
+      let lastError = null;
+      for (const endpoint of endpoints) {
+        try {
+          const response = await fetch(endpoint, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+          data = await response.json();
+          break;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      document.body.classList.remove('is-loading');
+      if (!data) {
+        showError(`行情接口不可用：${lastError?.message || '请求失败'}。本地请运行 node server.js，不要用 python3 -m http.server。`);
+        return;
+      }
+      (data.quotes || []).forEach(quote => quoteMap.set(quote.symbol, quote));
+      lastRefresh = new Date();
+      renderCards();
+      renderDetail();
+      if (data.errors?.length) showError(`部分代码未取到：${data.errors.map(e => e.symbol).join('、')}`);
+      else showError('');
+    }
+
+    function showError(message) {
+      let el = document.querySelector('#runtimeMessage');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'runtimeMessage';
+        el.className = 'runtime-message';
+        document.querySelector('.toolbar').after(el);
+      }
+      el.textContent = message;
+      el.style.display = message ? 'block' : 'none';
+    }
+
+    function drawSparkline(canvas, points, positive) {
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      const values = (points || []).map(point => point.close).filter(Number.isFinite);
+      if (values.length < 2) return;
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = max - min || 1;
+      const step = rect.width / (values.length - 1);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = positive ? '#43f0a8' : '#ff6b57';
+      ctx.beginPath();
+      values.forEach((value, index) => {
+        const x = index * step;
+        const y = rect.height - ((value - min) / span) * (rect.height - 18) - 9;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      const gradient = ctx.createLinearGradient(0, 0, 0, rect.height);
+      gradient.addColorStop(0, positive ? 'rgba(67,240,168,.26)' : 'rgba(255,107,87,.24)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.lineTo(rect.width, rect.height);
+      ctx.lineTo(0, rect.height);
+      ctx.closePath();
+      ctx.fillStyle = gradient;
+      ctx.fill();
+    }
+
+    function renderQuickList() {
+      quickListEl.innerHTML = '';
+      QUICK_SYMBOLS.forEach(item => {
+        const btn = document.createElement('button');
+        btn.className = 'chip';
+        btn.textContent = item.name;
+        btn.title = item.symbol;
+        btn.addEventListener('click', () => addSymbol(item.symbol, item.name));
+        quickListEl.appendChild(btn);
+      });
+    }
+
+    function renderCards() {
+      watchlistEl.innerHTML = '';
+      if (!watchlist.length) {
+        watchlistEl.innerHTML = '<div class="empty">还没有自选。输入股票代码后点击“添加”。</div>';
+        return;
+      }
+      watchlist.forEach((item, index) => {
+        const quote = quoteMap.get(item.symbol);
+        const change = quote?.change;
+        const positive = Number(change) >= 0;
+        const card = document.createElement('article');
+        card.className = `card quote-card ${positive ? 'up' : 'down'}`;
+        card.style.animationDelay = `${Math.min(index * 45, 260)}ms`;
+        card.innerHTML = `
+          <div class="card-head">
+            <div class="symbol-title">
+              <strong>${item.name || quote?.name || item.symbol}</strong>
+              <span>${item.symbol}${quote?.yahooSymbol ? ` · ${quote.yahooSymbol}` : ''}</span>
+            </div>
+            <div>
+              <button class="icon-btn" data-chart="${item.symbol}" title="设为主图">⌁</button>
+              <button class="icon-btn" data-remove="${item.symbol}" title="删除">×</button>
+            </div>
+          </div>
+          <div class="quote-body">
+            <div class="price-line">${quote ? formatNumber(quote.price, quote.currency) : '加载中...'}</div>
+            <div class="change-line">${quote && Number.isFinite(change) ? `${positive ? '+' : ''}${formatNumber(change)} / ${positive ? '+' : ''}${quote.changePercent.toFixed(2)}%` : '--'}</div>
+            <canvas class="sparkline"></canvas>
+            <div class="meta-line"><span>${quote?.exchange || 'Yahoo Finance'}</span><span>${quote ? formatTime(quote.marketTime) : '--'}</span></div>
+          </div>
+        `;
+        watchlistEl.appendChild(card);
+        if (quote) drawSparkline(card.querySelector('canvas'), quote.points, positive);
+      });
+    }
+
+    function renderSelect() {
+      chartSelectEl.innerHTML = '';
+      watchlist.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.symbol;
+        option.textContent = `${item.name || item.symbol} · ${item.symbol}`;
+        chartSelectEl.appendChild(option);
+      });
+      chartSelectEl.value = activeChartSymbol;
+    }
+
+    function renderDetail() {
+      const item = watchlist.find(x => x.symbol === activeChartSymbol) || watchlist[0];
+      const quote = item && quoteMap.get(item.symbol);
+      chartEl.innerHTML = `
+        <div class="detail-card ${quote?.change >= 0 ? 'up' : 'down'}">
+          <div>
+            <span class="detail-label">${item?.symbol || '--'}</span>
+            <h3>${item?.name || quote?.name || '--'}</h3>
+            <div class="detail-price">${quote ? formatNumber(quote.price, quote.currency) : '加载中...'}</div>
+            <p>${quote ? `${quote.exchange || 'Yahoo Finance'} · 最新 ${formatTime(quote.marketTime)}${lastRefresh ? ` · 刷新 ${lastRefresh.toLocaleTimeString('zh-CN', { hour12: false })}` : ''}` : '正在获取行情'}</p>
+          </div>
+          <canvas class="big-chart"></canvas>
+        </div>
+      `;
+      if (quote) drawSparkline(chartEl.querySelector('canvas'), quote.points, quote.change >= 0);
+    }
+
+    function setActiveChart(symbol, scroll = true) {
+      activeChartSymbol = symbol;
+      chartSelectEl.value = symbol;
+      renderDetail();
+      if (scroll) document.querySelector('.chart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function render() {
+      renderQuickList();
+      renderCards();
+      renderSelect();
+      renderDetail();
+    }
+
+    document.querySelector('#addBtn').addEventListener('click', () => {
+      addSymbol(inputEl.value);
+      inputEl.value = '';
+    });
+
+    inputEl.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        addSymbol(inputEl.value);
+        inputEl.value = '';
+      }
+    });
+
+    watchlistEl.addEventListener('click', event => {
+      const remove = event.target.closest('[data-remove]')?.dataset.remove;
+      const chart = event.target.closest('[data-chart]')?.dataset.chart;
+      if (remove) removeSymbol(remove);
+      if (chart) setActiveChart(chart);
+    });
+
+    chartSelectEl.addEventListener('change', event => setActiveChart(event.target.value));
+    window.addEventListener('resize', () => { renderCards(); renderDetail(); });
+
+    render();
+    refreshQuotes();
+    setInterval(refreshQuotes, 15000);
+  </script>
+</body>
+</html>
